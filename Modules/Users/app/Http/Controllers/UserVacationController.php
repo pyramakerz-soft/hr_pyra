@@ -1073,7 +1073,7 @@ class UserVacationController extends Controller
             return $this->returnError('Insufficient balance for full request and Unpaid Leave type is not configured.', 422);
         }
 
-        return DB::transaction(function () use ($user, $vacationType, $unpaidType, $from, $to, $availableDays, $daysCount, $attachments) {
+        return DB::transaction(function () use ($user, $vacationType, $unpaidType, $from, $to, $availableDays, $daysCount, $attachments, $status, $directApprovedBy, $headApprovedBy, $isHrAdded) {
             // 1. Paid Portion - find the end date that represents availableDays working days
             $paidTo = $from->copy();
 
