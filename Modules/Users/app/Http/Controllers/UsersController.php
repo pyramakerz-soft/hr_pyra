@@ -242,32 +242,37 @@ class UsersController extends Controller
     }
     public function exportClocks(Request $request)
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
         $userIds = $request->input('user_ids', []);
         $from_day = $request->input('from_day');
         $to_day = $request->input('to_day');
+        $includeUserSheets = $request->has('include_user_sheets')
+            ? $request->boolean('include_user_sheets')
+            : null;
 
         if (empty($userIds)) {
             return response()->json(['error' => 'No users selected.'], 400);
         }
 
-        $users = User::with([
-            'user_clocks',
-            'department',
-            'timezone',
-            'excuses',
-            'overTimes',
-            'user_vacations'
-        ])->whereIn('id', $userIds)->get();
+        $users = User::whereIn('id', $userIds)->get();
 
-        return (new UsersClocksMultiSheetExport($users, $from_day, $to_day))
+        return (new UsersClocksMultiSheetExport($users, $from_day, $to_day, $includeUserSheets))
             ->download('all_user_clocks.xlsx');
     }
 
     public function exportAttendance(Request $request)
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
         $userIds = $request->input('user_ids', []);
         $from_day = $request->input('from_day');
         $to_day = $request->input('to_day');
+        $includeUserSheets = $request->has('include_user_sheets')
+            ? $request->boolean('include_user_sheets')
+            : null;
 
         $usersQuery = User::query()->whereIn('id', $userIds);
 
@@ -280,7 +285,7 @@ class UsersController extends Controller
 
         $users = $usersQuery->get();
 
-        return (new UsersClocksMultiSheetExport($users, $from_day, $to_day))->download('all_user_clocks.xlsx');
+        return (new UsersClocksMultiSheetExport($users, $from_day, $to_day, $includeUserSheets))->download('all_user_clocks.xlsx');
     }
 
     // Function to format pagination data

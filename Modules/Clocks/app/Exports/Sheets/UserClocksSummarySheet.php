@@ -4,8 +4,8 @@ namespace Modules\Clocks\Exports\Sheets;
 
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
+use Maatwebsite\Excel\Concerns\WithColumnWidths;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithStyles;
@@ -17,7 +17,7 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class UserClocksSummarySheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithTitle, ShouldAutoSize, WithEvents
+class UserClocksSummarySheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithColumnWidths, WithTitle, WithEvents
 {
     protected Collection $rows;
     protected array $sheetLinks;
@@ -200,5 +200,16 @@ class UserClocksSummarySheet implements FromCollection, WithHeadings, WithStyles
     public function title(): string
     {
         return 'Summary';
+    }
+
+    public function columnWidths(): array
+    {
+        return [
+            'A' => 26, 'B' => 14, 'C' => 22, 'D' => 18, 'E' => 18, 'F' => 22,
+            'G' => 22, 'H' => 20, 'I' => 18, 'J' => 18, 'K' => 16, 'L' => 16,
+            'M' => 24, 'N' => 14, 'O' => 15, 'P' => 18, 'Q' => 15, 'R' => 14,
+            'S' => 15, 'T' => 14, 'U' => 15, 'V' => 15, 'W' => 18, 'X' => 20,
+            'Y' => 15, 'Z' => 30,
+        ];
     }
 }

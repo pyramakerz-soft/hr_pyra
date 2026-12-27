@@ -19,8 +19,11 @@ class UsersClocksMultiSheetExport implements WithMultipleSheets
     protected Collection $users;
     protected $startDate;
     protected $endDate;
+    protected ?bool $includePerUserSheets;
 
-    public function __construct($users, $startDate = null, $endDate = null)
+    public const MAX_USERS_FOR_INDIVIDUAL_SHEETS = 15;
+
+    public function __construct($users, $startDate = null, $endDate = null, ?bool $includePerUserSheets = null)
     {
         if ($users instanceof User) {
             $this->users = collect([$users]);
@@ -32,23 +35,25 @@ class UsersClocksMultiSheetExport implements WithMultipleSheets
 
         $this->startDate = $startDate;
         $this->endDate = $endDate;
+        $this->includePerUserSheets = $includePerUserSheets;
     }
 
     public function sheets(): array
     {
         $sheets = [];
 
-        $sheetTitles = [];
-        foreach ($this->users as $user) {
-            if (! $user instanceof User) {
-                continue;
-            }
+        $validUsers = $this->users->filter(fn ($user) => $user instanceof User)->values();
+        $shouldIncludePerUserSheets = $this->includePerUserSheets ?? ($validUsers->count() <= self::MAX_USERS_FOR_INDIVIDUAL_SHEETS);
 
-            $title = trim(sprintf('%s - %s', $user->code ?? '', $user->name));
-            $sheetTitles[$user->name] = $title !== '' ? $title : 'Details';
+        $sheetTitles = [];
+        if ($shouldIncludePerUserSheets) {
+            foreach ($validUsers as $user) {
+                $title = trim(sprintf('%s - %s', $user->code ?? '', $user->name));
+                $sheetTitles[$user->name] = $title !== '' ? $title : 'Details';
+            }
         }
 
-        $summaryExport = new UserClocksExport($this->users, $this->startDate, $this->endDate);
+        $summaryExport = new UserClocksExport($validUsers, $this->startDate, $this->endDate);
         $sheets[] = new UserClocksSummarySheet(
             $summaryExport->getSummaryRows(),
             $sheetTitles,
@@ -62,19 +67,17 @@ class UsersClocksMultiSheetExport implements WithMultipleSheets
             "Attendance"
         );
 
-        foreach ($this->users as $user) {
-            if (! $user instanceof User) {
-                continue;
+        if ($shouldIncludePerUserSheets) {
+            foreach ($validUsers as $user) {
+                $title = $sheetTitles[$user->name] ?? trim(sprintf('%s - %s', $user->code ?? '', $user->name));
+                $title = $title !== '' ? $title : 'Details';
+
+                $sheets[] = new UserClocksDetailedSheet(
+                    $summaryExport->getUserDetailedRows($user->id),
+                    $summaryExport->getUserRowStyles($user->id),
+                    $title
+                );
             }
-
-            $title = $sheetTitles[$user->name] ?? trim(sprintf('%s - %s', $user->code ?? '', $user->name));
-            $title = $title !== '' ? $title : 'Details';
-
-            $sheets[] = new UserClocksDetailedSheet(
-                $summaryExport->getUserDetailedRows($user->id),
-                $summaryExport->getUserRowStyles($user->id),
-                $title
-            );
         }
 
         return $sheets;

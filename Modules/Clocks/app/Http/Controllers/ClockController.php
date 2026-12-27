@@ -301,7 +301,9 @@ class ClockController extends Controller
         }
 
         if ($request->has('export')) {
-            $clocksForExport = $query->orderBy('clock_in', 'desc')->get();
+            $clocksForExport = $query->with(['user.timezone', 'user.department', 'location'])
+                ->orderBy('clock_in', 'desc')
+                ->get();
             return (new clocksExport($clocksForExport, $fromDay, $toDay))->download('all_user_clocks.xlsx');
         }
 

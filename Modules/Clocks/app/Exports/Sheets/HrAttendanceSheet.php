@@ -141,20 +141,75 @@ class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, Wit
 
         $sheet->getRowDimension(1)->setRowHeight(25);
 
-        // Center align all text and add black borders
+        // Set workbook default alignment once (O(1) instead of styling every cell individually)
+        $sheet->getParent()->getDefaultStyle()->getAlignment()
+            ->setHorizontal(Alignment::HORIZONTAL_CENTER)
+            ->setVertical(Alignment::VERTICAL_CENTER);
+
+        // Apply allBorders only on smaller sheets; on large multi-user exports (5,000+ rows)
+        // cell-by-cell allBorders in PhpSpreadsheet creates 100,000+ style objects and causes 504 timeouts.
         $highestRow = $sheet->getHighestRow();
-        $sheet->getStyle('A1:R' . $highestRow)->applyFromArray([
-            'alignment' => [
-                'horizontal' => Alignment::HORIZONTAL_CENTER,
-                'vertical' => Alignment::VERTICAL_CENTER,
-            ],
-            'borders' => [
-                'allBorders' => [
-                    'borderStyle' => Border::BORDER_THIN,
-                    'color' => ['rgb' => '000000'],
+        if ($highestRow <= 500) {
+            $sheet->getStyle('A1:R' . $highestRow)->applyFromArray([
+                'borders' => [
+                    'allBorders' => [
+                        'borderStyle' => Border::BORDER_THIN,
+                        'color' => ['rgb' => '000000'],
+                    ],
                 ],
+            ]);
+        } else {
+            $sheet->getStyle('A1:R1')->applyFromArray([
+                'borders' => [
+                    'allBorders' => [
+                        'borderStyle' => Border::BORDER_THIN,
+                        'color' => ['rgb' => '000000'],
+                    ],
+                ],
+            ]);
+        }
+
+        $applySolidFill = static function (Worksheet $ws, string $range, string $rgb): void {
+            $ws->getStyle($range)->getFill()
+                ->setFillType(Fill::FILL_SOLID)
+                ->getStartColor()->setRGB($rgb);
+        };
+
+        $tealStyle = [
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '129191'],
             ],
-        ]);
+        ];
+        $yellowTotalStyle = [
+            'font' => ['bold' => true, 'color' => ['rgb' => '000000']],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => 'FFFF00'],
+            ],
+        ];
+        $redTotalStyle = [
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => 'FF0000'],
+            ],
+        ];
+        $greenRequestedVacStyle = [
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '00B050'],
+            ],
+            'font' => ['color' => ['rgb' => 'FFFFFF']],
+        ];
+        $headerRowStyle = [
+            'font' => ['bold' => true],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => 'E2EFDA'],
+            ],
+        ];
 
         foreach ($this->rowStyles as $mark) {
             $rowNumber = $mark['row'] ?? null;
@@ -164,67 +219,34 @@ class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, Wit
 
             // Teal Background for Custom Vacations (#00FFCC)
             if (!empty($mark['has_custom_vacation'])) {
-                $sheet->getStyle('A' . $rowNumber . ':R' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => '00FFCC'],
-                    ],
-                ]);
+                $applySolidFill($sheet, 'A' . $rowNumber . ':R' . $rowNumber, '00FFCC');
             }
 
             // Cyan/Turquoise Background for Weekends (#00FFFF)
             if (!empty($mark['weekend'])) {
-                $sheet->getStyle('A' . $rowNumber . ':R' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => '00FFFF'],
-                    ],
-                ]);
+                $applySolidFill($sheet, 'A' . $rowNumber . ':R' . $rowNumber, '00FFFF');
             }
 
             // Yellow Background for Clock In/Out on Requested Vacations (#FFFF00)
             if (!empty($mark['has_requested_vacation'])) {
-                $sheet->getStyle('G' . $rowNumber . ':H' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'FFFF00'],
-                    ],
-                ]);
+                $applySolidFill($sheet, 'G' . $rowNumber . ':H' . $rowNumber, 'FFFF00');
             }
 
             // Grey background for Clock In/Out cells if multi-segment
             if (!empty($mark['multi_segment'])) {
-                $sheet->getStyle('G' . $rowNumber . ':H' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'D9D9D9'],
-                    ],
-                ]);
+                $applySolidFill($sheet, 'G' . $rowNumber . ':H' . $rowNumber, 'D9D9D9');
             }
 
             // Missing Clock Out Color (#FCE4D6)
             $isMissingOut = (isset($mark['issue_columns']) && in_array('D', $mark['issue_columns'], true)) || !empty($mark['is_missing_out']);
             if ($isMissingOut) {
-                $sheet->getStyle('H' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'FCE4D6'],
-                    ],
-                ]);
+                $applySolidFill($sheet, 'H' . $rowNumber, 'FCE4D6');
             }
 
             // Green Background (#00B050) for Late Deductions on Requested Vacations
             if (!empty($mark['has_requested_vacation'])) {
-                $sheet->getStyle('K' . $rowNumber)->applyFromArray([
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => '00B050'],
-                    ],
-                    'font' => ['color' => ['rgb' => 'FFFFFF']], // White font for visibility
-                ]);
+                $sheet->getStyle('K' . $rowNumber)->applyFromArray($greenRequestedVacStyle);
             }
-
-            // Total Hours (column I) - always black font, no red coloring
 
             // Late Deductions (column K) - RED font only when there is an actual non-zero deduction
             $rawDeductionMinutes = $mark['raw_deduction_minutes'] ?? null;
@@ -239,47 +261,15 @@ class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, Wit
             // Total Row styling
             $isTotalRow = (isset($mark['row_data']['Date']) && str_contains($mark['row_data']['Date'], 'TOTAL'));
             if ($isTotalRow) {
-                $sheet->getStyle('A' . $rowNumber . ':R' . $rowNumber)->getFont()->setBold(true);
-                
-                // Teal background for A-H and M-R (#129191)
-                $tealStyle = [
-                    'font' => ['color' => ['rgb' => 'FFFFFF']],
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => '129191'],
-                    ],
-                ];
                 $sheet->getStyle('A' . $rowNumber . ':H' . $rowNumber)->applyFromArray($tealStyle);
                 $sheet->getStyle('M' . $rowNumber . ':O' . $rowNumber)->applyFromArray($tealStyle);
-
-                // Yellow background for Total Hours and Overtime (I-J) (#FFFF00)
-                $sheet->getStyle('I' . $rowNumber . ':J' . $rowNumber)->applyFromArray([
-                    'font' => ['color' => ['rgb' => '000000']],
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'FFFF00'],
-                    ],
-                ]);
-
-                // Red background for Late Deductions and Deduction Days (K-L) (#FF0000)
-                $sheet->getStyle('K' . $rowNumber . ':L' . $rowNumber)->applyFromArray([
-                    'font' => ['color' => ['rgb' => 'FFFFFF']],
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'FF0000'],
-                    ],
-                ]);
+                $sheet->getStyle('I' . $rowNumber . ':J' . $rowNumber)->applyFromArray($yellowTotalStyle);
+                $sheet->getStyle('K' . $rowNumber . ':L' . $rowNumber)->applyFromArray($redTotalStyle);
             }
-            
+
             // Header/Section row styling
             if (!empty($mark['header_row'])) {
-                $sheet->getStyle('A' . $rowNumber . ':R' . $rowNumber)->applyFromArray([
-                    'font' => ['bold' => true],
-                    'fill' => [
-                        'fillType' => Fill::FILL_SOLID,
-                        'startColor' => ['rgb' => 'E2EFDA'],
-                    ],
-                ]);
+                $sheet->getStyle('A' . $rowNumber . ':R' . $rowNumber)->applyFromArray($headerRowStyle);
             }
         }
     }
