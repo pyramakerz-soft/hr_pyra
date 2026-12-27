@@ -8,6 +8,7 @@ use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\Exportable;
+use Modules\Users\Models\Excuse;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
@@ -33,7 +34,23 @@ class ClocksExport implements FromCollection, WithHeadings, WithStyles, WithColu
      */
     public function collection()
     {
-        return $this->clocks->map(function ($clock) {
+        $userIds = $this->clocks->pluck('user_id')->filter()->unique()->values()->all();
+
+        $excuseMinutesByUser = empty($userIds)
+            ? collect()
+            : Excuse::whereIn('user_id', $userIds)
+                ->when($this->startDate && $this->endDate, function ($query) {
+                    $query->whereBetween('date', [$this->startDate, $this->endDate]);
+                })
+                ->get()
+                ->groupBy('user_id')
+                ->map(function ($excuses) {
+                    return $excuses->sum(function ($excuse) {
+                        return Carbon::parse($excuse->from)->diffInMinutes(Carbon::parse($excuse->to));
+                    });
+                });
+
+        return $this->clocks->map(function ($clock) use ($excuseMinutesByUser) {
             $timezoneOffset = $clock->user->timezone ? $clock->user->timezone->value : 0;
 
             // Convert clock_in and clock_out to user's local time using manual offset from UTC
@@ -51,18 +68,7 @@ class ClocksExport implements FromCollection, WithHeadings, WithStyles, WithColu
                 $formattedTotalHours = null; // If either is null, set totalHours to null
             }
 
-
-
-
-            // Fetch user's total overtime in the provided date range
-            $user = $clock->user;
-
-            $totalExcuses = $user->excuses()
-                ->whereBetween('date', [$this->startDate, $this->endDate])
-                ->get()
-                ->sum(function ($overtime) {
-                    return Carbon::parse($overtime->from)->diffInMinutes(Carbon::parse($overtime->to));
-                });
+            $totalExcuses = (int) ($excuseMinutesByUser->get($clock->user_id, 0));
 
             // Format total minutes into HH:MM
             $formattedExcuses = sprintf('%02d:%02d', intdiv($totalExcuses, 60), $totalExcuses % 60);

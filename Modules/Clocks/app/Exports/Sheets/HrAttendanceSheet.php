@@ -13,9 +13,8 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Style\Color;
 use PhpOffice\PhpSpreadsheet\Style\Border;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithTitle, ShouldAutoSize
+class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithTitle
 {
     protected Collection $rows;
     protected array $rowStyles;
@@ -130,9 +129,14 @@ class HrAttendanceSheet implements FromCollection, WithHeadings, WithStyles, Wit
             'font' => ['color' => ['rgb' => '000000']],
         ]);
 
-        // Auto-fit column widths
-        foreach (range('A', 'R') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
+        // Explicit column widths (avoids slow ShouldAutoSize across thousands of rows)
+        $widths = [
+            'A' => 26, 'B' => 14, 'C' => 26, 'D' => 18, 'E' => 22, 'F' => 14,
+            'G' => 16, 'H' => 16, 'I' => 14, 'J' => 14, 'K' => 18, 'L' => 16,
+            'M' => 16, 'N' => 24, 'O' => 24, 'P' => 24, 'Q' => 22, 'R' => 14,
+        ];
+        foreach ($widths as $col => $width) {
+            $sheet->getColumnDimension($col)->setWidth($width);
         }
 
         $sheet->getRowDimension(1)->setRowHeight(25);

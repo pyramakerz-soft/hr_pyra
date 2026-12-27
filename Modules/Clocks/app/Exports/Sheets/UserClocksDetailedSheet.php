@@ -12,9 +12,7 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
-
-class UserClocksDetailedSheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithTitle, ShouldAutoSize
+class UserClocksDetailedSheet implements FromCollection, WithHeadings, WithStyles, WithColumnFormatting, WithTitle
 {
     protected Collection $rows;
     protected array $rowStyles;
@@ -85,10 +83,17 @@ class UserClocksDetailedSheet implements FromCollection, WithHeadings, WithStyle
             ],
         ]);
 
-        foreach (range('A', 'Z') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
+        // Explicit column widths (avoids slow ShouldAutoSize across 170+ sheets)
+        $widths = [
+            'A' => 26, 'B' => 24, 'C' => 16, 'D' => 16, 'E' => 14, 'F' => 22,
+            'G' => 16, 'H' => 14, 'I' => 20, 'J' => 18, 'K' => 18, 'L' => 12,
+            'M' => 20, 'N' => 20, 'O' => 18, 'P' => 30, 'Q' => 16, 'R' => 18,
+            'S' => 20, 'T' => 18, 'U' => 24, 'V' => 20, 'W' => 20, 'X' => 24,
+            'Y' => 24, 'Z' => 20, 'AA' => 14,
+        ];
+        foreach ($widths as $col => $width) {
+            $sheet->getColumnDimension($col)->setWidth($width);
         }
-        $sheet->getColumnDimension('AA')->setAutoSize(true);
 
         $sheet->getRowDimension(1)->setRowHeight(40);
         $sheet->setAutoFilter('A1:AA1');

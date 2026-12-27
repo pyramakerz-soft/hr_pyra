@@ -67,13 +67,12 @@ class UsersClocksMultiSheetExport implements WithMultipleSheets
                 continue;
             }
 
-            $userExport = new UserClocksExport($user, $this->startDate, $this->endDate);
             $title = $sheetTitles[$user->name] ?? trim(sprintf('%s - %s', $user->code ?? '', $user->name));
             $title = $title !== '' ? $title : 'Details';
 
             $sheets[] = new UserClocksDetailedSheet(
-                $userExport->getDetailedRows(),
-                $userExport->getRowStyles(),
+                $summaryExport->getUserDetailedRows($user->id),
+                $summaryExport->getUserRowStyles($user->id),
                 $title
             );
         }

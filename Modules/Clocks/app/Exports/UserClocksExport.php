@@ -13,6 +13,8 @@ use Modules\Clocks\Exports\Sheets\UserClocksPlanSheet;
 use Modules\Clocks\Models\ClockInOut;
 use Modules\Users\Models\OverTime;
 use Modules\Users\Models\User;
+use Modules\Users\Models\UserVacation;
+use Modules\Users\Models\UserVacationBalance;
 use Modules\Users\Models\CustomVacation;
 use Modules\Clocks\Support\DeductionPlanResolver;
 use Modules\Clocks\Support\DeductionRuleEngine;
@@ -33,6 +35,8 @@ class UserClocksExport implements WithMultipleSheets
     protected Collection $planRows;
     protected Collection $aggregatedRows;
     protected array $rowStyles = [];
+    protected array $perUserDetailedRows = [];
+    protected array $perUserRowStyles = [];
     protected array $ruleLegend = [];
     protected array $summaryRowComparisons = [];
     protected array $defaultCategoryColors = [
@@ -96,6 +100,16 @@ class UserClocksExport implements WithMultipleSheets
         return $this->summaryRowComparisons;
     }
 
+    public function getUserDetailedRows(int $userId): Collection
+    {
+        return $this->perUserDetailedRows[$userId] ?? collect();
+    }
+
+    public function getUserRowStyles(int $userId): array
+    {
+        return $this->perUserRowStyles[$userId] ?? [];
+    }
+
     protected function prepareData(): void
     {
         $this->detailedRows = collect();
@@ -103,6 +117,8 @@ class UserClocksExport implements WithMultipleSheets
         $this->planRows = collect();
         $this->aggregatedRows = collect();
         $this->rowStyles = [];
+        $this->perUserDetailedRows = [];
+        $this->perUserRowStyles = [];
         $this->summaryRowComparisons = [];
         $this->ruleLegend = [
             'deduction' => $this->defaultCategoryColors['deduction'],
@@ -145,13 +161,98 @@ class UserClocksExport implements WithMultipleSheets
 
         $customVacationCache = [];
 
-        $annualLeaveType = VacationType::where('name', 'Annual Leave')->first();
-        foreach ($this->users as $user) {
-            if (!$user instanceof User) {
-                continue;
-            }
+        $now = Carbon::now();
+        $defaultStartDate = $now->copy()->subMonth()->day(26)->startOfDay();
+        $defaultEndDate = $now->copy()->day(26)->endOfDay();
 
-            $user->loadMissing(['work_types', 'subDepartment', 'user_detail', 'department']);
+        $startDate = $this->startDate
+            ? Carbon::parse($this->startDate, 'UTC')->startOfDay()
+            : $defaultStartDate->copy();
+        $endDate = $this->endDate
+            ? Carbon::parse($this->endDate, 'UTC')->endOfDay()
+            : $defaultEndDate->copy();
+
+        $validUsers = $this->users->filter(function ($user) {
+            return $user instanceof User;
+        })->values();
+
+        $userIds = $validUsers->pluck('id')->all();
+
+        if (!empty($userIds)) {
+            (new \Illuminate\Database\Eloquent\Collection($validUsers->all()))->loadMissing([
+                'work_types',
+                'subDepartment.deductionPlan',
+                'user_detail',
+                'department.deductionPlan',
+                'timezone',
+                'deductionPlan',
+            ]);
+        }
+
+        $annualLeaveType = VacationType::where('name', 'Annual Leave')->first();
+
+        $paddedStart = $startDate->copy()->subDay()->toDateString();
+        $paddedEnd = $endDate->copy()->addDay()->toDateString();
+
+        $clocksByUser = empty($userIds)
+            ? collect()
+            : ClockInOut::with('location')
+                ->whereIn('user_id', $userIds)
+                ->whereBetween('clock_in', [$startDate, $endDate])
+                ->orderBy('clock_in')
+                ->get()
+                ->groupBy('user_id');
+
+        $overtimeByUser = empty($userIds)
+            ? collect()
+            : OverTime::whereIn('user_id', $userIds)
+                ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
+                ->where('status', 'approved')
+                ->with(['directApprovedBy', 'headApprovedBy'])
+                ->get()
+                ->groupBy('user_id');
+
+        $vacationsByUser = empty($userIds)
+            ? collect()
+            : UserVacation::whereIn('user_id', $userIds)
+                ->where('status', 'approved')
+                ->whereDate('from_date', '<=', $paddedEnd)
+                ->whereDate('to_date', '>=', $paddedStart)
+                ->with(['vacationType', 'directApprover', 'headApprover', 'attachments'])
+                ->get()
+                ->groupBy('user_id');
+
+        $excusesByUser = empty($userIds)
+            ? collect()
+            : Excuse::whereIn('user_id', $userIds)
+                ->whereBetween('date', [$paddedStart, $paddedEnd])
+                ->get()
+                ->groupBy('user_id');
+
+        $balanceYears = array_values(array_unique([
+            $endDate->copy()->subDay()->year,
+            $endDate->year,
+            $endDate->copy()->addDay()->year,
+        ]));
+
+        $vacationBalancesByUser = (empty($userIds) || !$annualLeaveType)
+            ? collect()
+            : UserVacationBalance::whereIn('user_id', $userIds)
+                ->where('vacation_type_id', $annualLeaveType->id)
+                ->whereIn('year', $balanceYears)
+                ->get()
+                ->groupBy('user_id');
+
+        $activeSlotsByUser = empty($userIds)
+            ? collect()
+            : \Modules\Clocks\Models\B2bFixedPermissionSlot::whereIn('user_id', $userIds)
+                ->where('is_active', true)
+                ->get()
+                ->keyBy('user_id');
+
+        foreach ($validUsers as $user) {
+            $userDetailedRows = collect();
+            $userRowStyles = [];
             $totalSchoolVisits = 0;
             $excuseTokensUsed = 0;
             $userWorkTypes = $user->work_types
@@ -212,26 +313,16 @@ class UserClocksExport implements WithMultipleSheets
                 ?? ($department?->start_time ?? null)
                 ?? '08:00:00';
 
-            $now = Carbon::now();
-            $defaultStartDate = $now->copy()->subMonth()->day(26)->startOfDay();
-            $defaultEndDate = $now->copy()->day(26)->endOfDay();
-
-            $startDate = $this->startDate
-                ? Carbon::parse($this->startDate, 'UTC')->startOfDay()
-                : $defaultStartDate->copy();
-            $endDate = $this->endDate
-                ? Carbon::parse($this->endDate, 'UTC')->endOfDay()
-                : $defaultEndDate->copy();
-
             $userRangeStart = $startDate->copy()->addHours($timezoneOffset)->toDateString();
             $userRangeEnd = $endDate->copy()->addHours($timezoneOffset)->toDateString();
 
-            $approvedVacations = $user->user_vacations()
-                ->where('status', 'approved')
-                ->whereDate('from_date', '<=', $userRangeEnd)
-                ->whereDate('to_date', '>=', $userRangeStart)
-                ->with(['vacationType', 'directApprover', 'headApprover', 'attachments'])
-                ->get();
+            $approvedVacations = $vacationsByUser->get($user->id, collect())
+                ->filter(function ($vacation) use ($userRangeStart, $userRangeEnd) {
+                    $vacFrom = Carbon::parse($vacation->from_date)->toDateString();
+                    $vacTo = Carbon::parse($vacation->to_date)->toDateString();
+
+                    return $vacFrom <= $userRangeEnd && $vacTo >= $userRangeStart;
+                });
 
             $requestedVacationsByDate = [];
             foreach ($approvedVacations as $vacation) {
@@ -291,26 +382,34 @@ class UserClocksExport implements WithMultipleSheets
             }
 
             $vacationBalanceYear = Carbon::parse($userRangeEnd)->year;
-            $vacationDaysLeft = $user->vacationBalances()->where('vacation_type_id', $annualLeaveType->id)
-                ->where('year', $vacationBalanceYear)
-                ->get()
+            $vacationDaysLeft = $vacationBalancesByUser->get($user->id, collect())
+                ->filter(function ($balance) use ($vacationBalanceYear) {
+                    return (int) $balance->year === $vacationBalanceYear;
+                })
                 ->sum(function ($balance) {
                     return (float) ($balance->remaining_days ?? 0);
                 });
             $overallTotals['vacation_days_left'] += $vacationDaysLeft;
 
-            $clocks = $user->user_clocks()
-                ->whereBetween('clock_in', [$startDate, $endDate])
-                ->orderBy('clock_in')
-                ->get();
+            $clocks = $clocksByUser->get($user->id, collect());
 
-            $overtimeRecords = OverTime::where('user_id', $user->id)
-                ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
-                ->where('status', 'approved')
-                ->with(['directApprovedBy', 'headApprovedBy'])
-                ->get()
+            $overtimeRecords = $overtimeByUser->get($user->id, collect())
                 ->keyBy(function ($record) {
                     return $record->date;
+                });
+
+            $userExcusesAll = $excusesByUser->get($user->id, collect());
+            $approvedExcusesByDate = $userExcusesAll
+                ->filter(function ($excuse) {
+                    $st = $excuse->status;
+                    if ($st instanceof StatusEnum) {
+                        return $st === StatusEnum::Approved;
+                    }
+
+                    return is_string($st) && strtolower($st) === StatusEnum::Approved->value;
+                })
+                ->groupBy(function ($excuse) {
+                    return Carbon::parse($excuse->date)->toDateString();
                 });
 
             $grouped = $clocks->groupBy(function ($clock) use ($timezoneOffset) {
@@ -337,12 +436,7 @@ class UserClocksExport implements WithMultipleSheets
             $monthlyExcuseLimit = 240; // 4 hours default (e.g. 2 excuses x 2h each)
             $excuseMinutesRemaining = $monthlyExcuseLimit;
 
-            $activeSlot = null;
-            if ($isB2B) {
-                $activeSlot = \Modules\Clocks\Models\B2bFixedPermissionSlot::where('user_id', $user->id)
-                    ->where('is_active', true)
-                    ->first();
-            }
+            $activeSlot = $isB2B ? $activeSlotsByUser->get($user->id) : null;
 
             for ($date = $startDate->copy(); $date->lte($endDate); $date->addDay()) {
                 $localDate = $date->copy()->setTimezone($userTimezoneName);
@@ -591,9 +685,7 @@ class UserClocksExport implements WithMultipleSheets
                 $actualLatestOut = $latestOut ? $latestOut->copy() : null;
 
                 $timezoneOffset = optional($user->timezone)->value ?? 0;
-                $dailyApprovedExcuses = $user->excuses()->where('status', StatusEnum::Approved)
-                    ->whereDate('date', $formattedDate)
-                    ->get();
+                $dailyApprovedExcuses = $approvedExcusesByDate->get($formattedDate, collect());
 
                 $dailyApprovedExcuseMinutes = 0;
                 foreach ($dailyApprovedExcuses as $excuse) {
@@ -962,7 +1054,7 @@ class UserClocksExport implements WithMultipleSheets
 
                 $this->detailedRows->push($row);
                 $rowNumber = 1 + $this->detailedRows->count();
-                $this->rowStyles[] = [
+                $styleEntry = [
                     'row' => $rowNumber,
                     'ot_status' => $entry['ot_status'],
                     'weekend' => $entry['weekend'],
@@ -980,11 +1072,17 @@ class UserClocksExport implements WithMultipleSheets
                     'is_school_visit' => $entry['is_school_visit'] ?? false,
                     'row_data' => $row,
                 ];
+                $this->rowStyles[] = $styleEntry;
+
+                $userDetailedRows->push($row);
+                $userStyleEntry = $styleEntry;
+                $userStyleEntry['row'] = 1 + $userDetailedRows->count();
+                $userRowStyles[] = $userStyleEntry;
 
                 // Segment rows removed per user request: "just show the first in and last out"
             }
 
-            $this->detailedRows->push([
+            $userTotalDetailedRow = [
                 'Date' => '---TOTAL for ' . $user->name . '---',
                 'Name' => $user->name,
                 'Clock In' => '-',
@@ -1012,12 +1110,20 @@ class UserClocksExport implements WithMultipleSheets
                 'Location Out' => '',
                 'Attendance Over time in That Day' => $this->formatMinutes($totalAttendanceOtMinutes),
                 'School Visits' => $totalSchoolVisits ?? 0,
-            ]);
+            ];
+
+            $this->detailedRows->push($userTotalDetailedRow);
 
             $rowNumber = 1 + $this->detailedRows->count();
             $this->rowStyles[] = [
                 'row' => $rowNumber,
-                'row_data' => $this->detailedRows->last(),
+                'row_data' => $userTotalDetailedRow,
+            ];
+
+            $userDetailedRows->push($userTotalDetailedRow);
+            $userRowStyles[] = [
+                'row' => 1 + $userDetailedRows->count(),
+                'row_data' => $userTotalDetailedRow,
             ];
 
             $this->aggregatedRows->push([
@@ -1051,7 +1157,7 @@ class UserClocksExport implements WithMultipleSheets
                 'Plan Monetary Amount' => round($totalPlanMonetaryAmount, 2),
             ]);
 
-            $this->detailedRows->push([
+            $userSeparatorRow = [
                 'Date' => '--------------------',
                 'Name' => '',
                 'Clock In' => '',
@@ -1072,7 +1178,13 @@ class UserClocksExport implements WithMultipleSheets
                 'Location In' => '',
                 'Location Out' => '',
                 'Attendance Over time in That Day' => '',
-            ]);
+            ];
+
+            $this->detailedRows->push($userSeparatorRow);
+            $userDetailedRows->push($userSeparatorRow);
+
+            $this->perUserDetailedRows[$user->id] = $userDetailedRows;
+            $this->perUserRowStyles[$user->id] = $userRowStyles;
 
             $this->aggregatedRows->push([
                 'Date' => '--------------------',
@@ -1117,7 +1229,7 @@ class UserClocksExport implements WithMultipleSheets
                 ]);
             }
 
-            $excuseStats = $this->collectExcuseStats($user, $startDate->copy(), $endDate->copy(), $userTimezoneName);
+            $excuseStats = $this->collectExcuseStats($user, $startDate->copy(), $endDate->copy(), $userTimezoneName, $userExcusesAll);
             $excuseTokensUsed = $excuseStats['approved']['count'] ?? 0;
             $excuseSummaryForNotes = $this->summarizeExcuseStatsForNotes($excuseStats);
 
@@ -1292,16 +1404,25 @@ class UserClocksExport implements WithMultipleSheets
         return $stats;
     }
 
-    protected function collectExcuseStats(User $user, Carbon $startDate, Carbon $endDate, string $timezone): array
+    protected function collectExcuseStats(User $user, Carbon $startDate, Carbon $endDate, string $timezone, ?Collection $preloadedExcuses = null): array
     {
         $stats = $this->initializeExcuseStats();
 
         $localStart = $startDate->copy()->setTimezone($timezone)->startOfDay();
         $localEnd = $endDate->copy()->setTimezone($timezone)->endOfDay();
 
-        $excuses = $user->excuses()
-            ->whereBetween('date', [$localStart->toDateString(), $localEnd->toDateString()])
-            ->get();
+        $localStartDate = $localStart->toDateString();
+        $localEndDate = $localEnd->toDateString();
+
+        $excuses = $preloadedExcuses !== null
+            ? $preloadedExcuses->filter(function ($excuse) use ($localStartDate, $localEndDate) {
+                $d = Carbon::parse($excuse->date)->toDateString();
+
+                return $d >= $localStartDate && $d <= $localEndDate;
+            })
+            : $user->excuses()
+                ->whereBetween('date', [$localStartDate, $localEndDate])
+                ->get();
 
         foreach ($excuses as $excuse) {
             $status = $excuse->status ?? 'pending';
